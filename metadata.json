@@ -1,0 +1,25 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "8929787+lkarlslund@users.noreply.github.com",
+                "Name": "Lars Karlslund"
+            }
+        ],
+        "BugReportUrl": "https://github.com/lkarlslund/plasma-wattage/issues",
+        "Category": "System Information",
+        "Description": "Shows live laptop battery power in watts",
+        "FormFactors": [
+            "horizontal",
+            "vertical"
+        ],
+        "Icon": "battery",
+        "Id": "com.github.lkarlslund.plasma-wattage",
+        "License": "MIT",
+        "Name": "Laptop Wattage",
+        "Version": "1.2.0",
+        "Website": "https://github.com/lkarlslund/plasma-wattage"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

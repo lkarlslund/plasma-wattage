@@ -1,0 +1,127 @@
+#!/bin/sh
+
+# Emit: state|microwatts|battery count|average capacity
+# Values in Linux power_supply are conventionally reported in micro-units.
+
+selected_battery=${1:-combined}
+
+if [ "$selected_battery" = "--list" ]; then
+    for supply in /sys/class/power_supply/*; do
+        [ -d "$supply" ] || continue
+        [ -r "$supply/type" ] || continue
+        IFS= read -r supply_type < "$supply/type"
+        [ "$supply_type" = "Battery" ] || continue
+
+        battery_id=${supply##*/}
+        battery_name=""
+        if [ -r "$supply/model_name" ]; then
+            battery_name=$(LC_ALL=C tr -cd '[:print:]' < "$supply/model_name" | tr '|' '_')
+        fi
+        if [ -z "$battery_name" ] && [ -r "$supply/manufacturer" ]; then
+            battery_name=$(LC_ALL=C tr -cd '[:print:]' < "$supply/manufacturer" | tr '|' '_')
+        fi
+        if [ -n "$battery_name" ]; then
+            printf '%s|%s (%s)\n' "$battery_id" "$battery_name" "$battery_id"
+        else
+            printf '%s|%s\n' "$battery_id" "$battery_id"
+        fi
+    done
+    exit 0
+fi
+
+total_uw=0
+battery_count=0
+capacity_total=0
+capacity_count=0
+overall_state="Unknown"
+
+for supply in /sys/class/power_supply/*; do
+    [ -d "$supply" ] || continue
+    [ -r "$supply/type" ] || continue
+    IFS= read -r supply_type < "$supply/type"
+    [ "$supply_type" = "Battery" ] || continue
+    if [ "$selected_battery" != "combined" ] &&
+       [ "${supply##*/}" != "$selected_battery" ]; then
+        continue
+    fi
+
+    battery_count=$((battery_count + 1))
+
+    state="Unknown"
+    if [ -r "$supply/status" ]; then
+        IFS= read -r state < "$supply/status"
+    fi
+
+    case "$state" in
+        Discharging)
+            overall_state="Discharging"
+            ;;
+        Charging)
+            [ "$overall_state" = "Discharging" ] || overall_state="Charging"
+            ;;
+        Full)
+            [ "$overall_state" = "Unknown" ] && overall_state="Full"
+            ;;
+        "Not charging")
+            [ "$overall_state" = "Unknown" ] && overall_state="Not charging"
+            ;;
+    esac
+
+    power_uw=""
+    if [ -r "$supply/power_now" ]; then
+        IFS= read -r power_uw < "$supply/power_now"
+    elif [ -r "$supply/current_now" ] && [ -r "$supply/voltage_now" ]; then
+        IFS= read -r current_ua < "$supply/current_now"
+        IFS= read -r voltage_uv < "$supply/voltage_now"
+        case "$current_ua:$voltage_uv" in
+            *[!0-9:]*|:*) power_uw="" ;;
+            *) power_uw=$((current_ua * voltage_uv / 1000000)) ;;
+        esac
+    fi
+
+    # Some drivers expose discharge power as a negative number. Direction is
+    # already carried by status, so sum the absolute magnitude here.
+    case "$power_uw" in
+        -*) power_uw=${power_uw#-} ;;
+        +*) power_uw=${power_uw#+} ;;
+    esac
+    case "$power_uw" in
+        ''|*[!0-9]*) ;;
+        *) total_uw=$((total_uw + power_uw)) ;;
+    esac
+
+    if [ -r "$supply/capacity" ]; then
+        IFS= read -r capacity < "$supply/capacity"
+        case "$capacity" in
+            ''|*[!0-9]*) ;;
+            *)
+                capacity_total=$((capacity_total + capacity))
+                capacity_count=$((capacity_count + 1))
+                ;;
+        esac
+    elif [ -r "$supply/energy_now" ] && [ -r "$supply/energy_full" ]; then
+        IFS= read -r energy_now < "$supply/energy_now"
+        IFS= read -r energy_full < "$supply/energy_full"
+        case "$energy_now:$energy_full" in
+            *[!0-9:]*|:|*:0) ;;
+            *)
+                capacity=$((energy_now * 100 / energy_full))
+                capacity_total=$((capacity_total + capacity))
+                capacity_count=$((capacity_count + 1))
+                ;;
+        esac
+    fi
+done
+
+if [ "$battery_count" -eq 0 ]; then
+    printf 'Unavailable|0|0|-1\n'
+    exit 1
+fi
+
+average_capacity=-1
+if [ "$capacity_count" -gt 0 ]; then
+    average_capacity=$((capacity_total / capacity_count))
+fi
+
+printf '%s|%s|%s|%s\n' \
+    "$overall_state" "$total_uw" "$battery_count" "$average_capacity"
